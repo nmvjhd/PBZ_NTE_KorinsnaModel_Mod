@@ -17,6 +17,7 @@ param(
         "MI_ZeroHun_",                # placeholder material instances used to author the slot order
         "MI_EliteBoss_MuXiaoKui_",    # ditto (female skin SSS host instance)
         "MI_NPC_HuanGui_",            # ditto (female skin SSS host instance)
+        "AkashaEffects/Content/MaterialLibrary/",   # ditto (game templates used as parents; shipping one would replace the game's)
         "MI_Korinsna_",               # legacy self-made instances (no shaders in this build)
         "M_Korinsna_Toon"             # ditto
     ),
