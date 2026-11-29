@@ -113,11 +113,11 @@ return function(ctx)
 
     -- Something else (the game's damage, wetness or dissolve code) put another material on a slot of ours.
     -- For a slot bound at cook time that is worth one release-level line per material name.
-    local function note_replaced(prefix, index, have_name, ok, cooked)
-        local line = string.format("%s: slot %d was %s -> own instance restored (%s)", prefix, index,
-            tostring(short_name(have_name)), ok and "ok" or "FAILED")
+    local function note_replaced(prefix, index, have_name, outcome, cooked)
+        local line = string.format("%s: slot %d was %s -> %s", prefix, index,
+            tostring(short_name(have_name)), outcome)
         state.replaced_seen = state.replaced_seen or {}
-        local seen = index .. "|" .. tostring(have_name):gsub("_%d+$", "")
+        local seen = prefix .. "|" .. index .. "|" .. tostring(have_name):gsub("_%d+$", "") .. "|" .. outcome
         if cooked and not state.replaced_seen[seen] then
             state.replaced_seen[seen] = true
             trace_problem(line)
@@ -128,6 +128,26 @@ return function(ctx)
 
     local function is_cooked(name)
         return name ~= nil and name:find(OWN_HOLDER_MARK, 1, true) ~= nil
+    end
+
+    -- The game puts its effects (wetness, blood, dissolve) on a dynamic instance it creates from the slot's
+    -- material. Created from a material of ours bound at cook time, it carries our textures and is kept.
+    local function made_from(material, want_name)
+        if not valid(material) then return false end
+        local parent = nil
+        pcall(function() parent = material.Parent end)
+        return valid(parent) and full_name(parent) == want_name
+    end
+
+    -- Puts our material back on a slot, unless the slot holds the game's own instance of it.
+    local function restore_slot(component, index, instance, want_name, have, have_name, prefix)
+        local cooked = is_cooked(want_name)
+        if cooked and made_from(have, want_name) then
+            note_replaced(prefix, index, have_name, "kept (made from ours)", true)
+            return
+        end
+        local ok = pcall(function() component:SetMaterial(index, instance) end)
+        note_replaced(prefix, index, have_name, "own instance restored (" .. (ok and "ok" or "FAILED") .. ")", cooked)
     end
 
     function materials.apply_own(component, label)
@@ -148,8 +168,7 @@ return function(ctx)
                     local have_name = valid(have) and full_name(have) or "<none>"
                     local want_name = instances._names[index]
                     if want_name ~= have_name then
-                        local ok = pcall(function() component:SetMaterial(index, instance) end)
-                        note_replaced(prefix, index, have_name, ok, is_cooked(want_name))
+                        restore_slot(component, index, instance, want_name, have, have_name, prefix)
                     end
                 else
                     all_alive = false
@@ -177,8 +196,7 @@ return function(ctx)
                 local want_name = instances._names[index] or full_name(instance)
                 instances._names[index] = want_name
                 if want_name ~= have_name then
-                    local ok = pcall(function() component:SetMaterial(index, instance) end)
-                    note_replaced(prefix, index, have_name, ok, is_cooked(want_name))
+                    restore_slot(component, index, instance, want_name, have, have_name, prefix)
                 end
             else
                 local made, applied = build_own_instance(component, index, holder)
@@ -270,7 +288,14 @@ return function(ctx)
             local have = soft(function() return obj:GetMaterial(index) end)
             local name = (have ~= nil and valid(have)) and full_name(have) or nil
             local default = defaults[index]
-            if name ~= nil and names[name] and default ~= nil and valid(default) then
+            local held = name ~= nil and names[name] or false
+            if not held and name ~= nil then
+                -- a kept dynamic instance of a cooked material must not stay behind on the game's part
+                for ours_name in pairs(names) do
+                    if is_cooked(ours_name) and made_from(have, ours_name) then held = true end
+                end
+            end
+            if held and default ~= nil and valid(default) then
                 reset = true
                 try("carrier material reset", function() obj:SetMaterial(index, default) end)
             end
