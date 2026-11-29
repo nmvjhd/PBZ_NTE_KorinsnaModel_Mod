@@ -122,6 +122,8 @@ TEXTURES = [
 #       "replaces": <host texture path prefix, optional>} - its textures are imported as Own/T_Own_NN_<key>,
 #       nothing of the game's is overwritten, and any number of slots may share one parent; "replaces" names
 #       the host textures an earlier borrowing build overrode, whose leftovers are deleted so they never ship;
+#       "layers" (optional): the material layer count of the game's parent instance. With it the instance is
+#       bound at cook time (layer parameters, index 0) and needs no dynamic instance at run time;
 #   "textures": [folder, name, tga, kind] overrides for borrowed slots (may be empty);
 #   "slot_texture_base": legacy own slots selected by PBZ_OWN_MATERIAL_SLOTS on a borrowed-style entry;
 #   "match_slots_by_name": assign mesh sections by the NN in "<Prefix>_NN_<name>" instead of import order.
@@ -149,7 +151,11 @@ if LAYOUT_PATH:
                                      % (LAYOUT_PATH, _index, _pname))
                 _extra[_pname] = {"tga": _spec["tga"], "kind": _spec["kind"]}
             SLOTS.append(_slot["parent"])
-            OWN_SPEC[_index] = {"textures": dict(_textures), "extra_textures": _extra, "replaces": _slot.get("replaces")}
+            _layers = _slot.get("layers")
+            if _layers is not None and (not isinstance(_layers, int) or not 1 <= _layers <= 8):
+                raise SystemExit("material layout %s: slot %d layers must be 1..8" % (LAYOUT_PATH, _index))
+            OWN_SPEC[_index] = {"textures": dict(_textures), "extra_textures": _extra,
+                                "replaces": _slot.get("replaces"), "layers": _layers}
         else:
             SLOTS.append(_slot)
     TEXTURES = [tuple(entry) for entry in _layout.get("textures", [])]
@@ -296,7 +302,50 @@ for folder, name, tga, kind, own_slot, suffix, stale in WORK:
         OWN_TEXTURES.setdefault(own_slot, {})[suffix] = tex
 
 
-STAND_INS = {}   # host instance path -> stand-in built this run; several own slots may share one parent
+STAND_INS = {}   # host instance path -> (layers, stand-in) built this run; several own slots may share one parent
+
+
+def stand_in(path, layers, build):
+    """The stand-in at `path`, built once; slots sharing a parent must agree on its layer count."""
+    if path not in STAND_INS:
+        STAND_INS[path] = (layers, build())
+    if STAND_INS[path][0] != layers:
+        raise SystemExit("slots sharing %s must agree on its layers" % path)
+    return STAND_INS[path][1]
+
+
+def layered_stand_in(path, count):
+    """A material at a game instance's path that only carries `count` empty material layers.
+
+    A cooked child looks a layer parameter up in itself and then, through its cached ParentLayerIndexRemap,
+    in its parent. The remap has one entry per layer of the parent the child was authored against; against a
+    parent without layers it is empty, and every layer parameter the child does not override falls back to
+    the shader's default instead of the game instance's value."""
+    folder, name = path.rsplit("/", 1)
+    ensure_dir(folder)
+    delete_if_exists(path)
+    material = AT.create_asset(name, folder, unreal.Material, unreal.MaterialFactoryNew())
+    if material is None:
+        return None
+    material.set_editor_property("use_material_attributes", True)
+    node = MEL.create_material_expression(material, unreal.MaterialExpressionMaterialAttributeLayers, -420, 0)
+    guids = ["00000002000000000000000000000000"] + ["50425A000000000000000000%08X" % i for i in range(1, count)]
+    layers = node.get_editor_property("default_layers")
+    layers.import_text(
+        "(EditorOnly=(LayerStates=(%s),LayerNames=(%s),RestrictToLayerRelatives=(%s),RestrictToBlendRelatives=(%s),"
+        "LayerGuids=(%s),LayerLinkStates=(%s)),Layers=(%s),Blends=(%s))" % (
+            ",".join(["True"] * count), ",".join('"Layer%d"' % i for i in range(count)),
+            ",".join(["False"] * count), ",".join(["False"] * (count - 1)), ",".join(guids),
+            ",".join(["NotFromParent"] * count), ",".join(["None"] * count), ",".join(["None"] * (count - 1))))
+    node.set_editor_property("default_layers", layers)
+    MEL.connect_material_property(node, "", unreal.MaterialProperty.MP_MATERIAL_ATTRIBUTES)
+    MEL.recompile_material(material)
+    stored = node.get_editor_property("default_layers")
+    log("layered stand-in %s: %s" % (path, stored.export_text()))
+    if len(stored.get_editor_property("layers")) != count:
+        raise SystemExit("layered stand-in %s does not hold %d layers" % (path, count))
+    EAL.save_loaded_asset(material, False)
+    return material
 
 
 def parameter_stand_in(path, textures, extra_specs=None):
@@ -304,9 +353,6 @@ def parameter_stand_in(path, textures, extra_specs=None):
 
     Built once per path and run: rebuilding it would delete the stand-in an earlier slot's child already
     points at. Its default textures are the first slot's; they never matter, the stand-in is not shipped."""
-    if path in STAND_INS:
-        log("  stand-in %s reused" % path)
-        return STAND_INS[path]
     folder, name = path.rsplit("/", 1)
     ensure_dir(folder)
     delete_if_exists(path)
@@ -356,7 +402,6 @@ def parameter_stand_in(path, textures, extra_specs=None):
         MEL.connect_material_property(base_node, "RGB", unreal.MaterialProperty.MP_BASE_COLOR)
     MEL.recompile_material(material)
     EAL.save_loaded_asset(material, False)
-    STAND_INS[path] = material
     return material
 
 # ---------------------------------------------------------------- slot placeholders
@@ -378,7 +423,11 @@ for slot_index, mi_path in enumerate(SLOTS):
         missing_keys = [k for k in needed_keys if k not in textures]
         if missing_keys:
             raise SystemExit("own slot %d is missing textures: %s" % (slot_index, missing_keys))
-        parent = parameter_stand_in(mi_path, textures, extra_specs)
+        layers = OWN_SPEC.get(slot_index, {}).get("layers")
+        if layers:
+            parent = stand_in(mi_path, layers, lambda: layered_stand_in(mi_path, layers))
+        else:
+            parent = stand_in(mi_path, None, lambda: parameter_stand_in(mi_path, textures, extra_specs))
         if parent is None:
             raise SystemExit("could not create the parameter stand-in at %s" % mi_path)
         child_path = "%s/MI_Own_%02d" % (OWN_DIR, slot_index)
@@ -390,7 +439,10 @@ for slot_index, mi_path in enumerate(SLOTS):
         for param, key in param_pairs:
             # the return value is not a success flag (it is False even when the override is stored), so the
             # stored overrides are read back below instead
-            MEL.set_material_instance_texture_parameter_value(child, param, textures[key])
+            MEL.set_material_instance_texture_parameter_value(
+                child, param, textures[key],
+                unreal.MaterialParameterAssociation.LAYER_PARAMETER if layers
+                else unreal.MaterialParameterAssociation.GLOBAL_PARAMETER)
         MEL.update_material_instance(child)
         stored = {str(v.get_editor_property("parameter_info").get_editor_property("name")):
                   v.get_editor_property("parameter_value") for v in child.get_editor_property("texture_parameter_values")}

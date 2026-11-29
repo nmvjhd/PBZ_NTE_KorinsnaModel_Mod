@@ -10,6 +10,7 @@ return function(ctx)
     local full_name = ctx.full_name
     local short_name = ctx.short_name
     local trace = ctx.trace
+    local trace_problem = ctx.trace_problem
 
     local OWN_HOLDER_MARK = "/Own/MI_Own_"
     local LAYER_PARAMETER = 0
@@ -58,7 +59,18 @@ return function(ctx)
         return holders
     end
 
+    -- A holder whose textures were cooked as layer parameters (layout slot "layers") already renders on its
+    -- own, so the mesh's material is used as is, without a dynamic instance.
+    local function bound_at_cook(holder)
+        local bound = false
+        holder.TextureParameterValues:ForEach(function(_, element)
+            if element:get().ParameterInfo.Association == LAYER_PARAMETER then bound = true end
+        end)
+        return bound
+    end
+
     local function build_own_instance(component, index, holder)
+        if bound_at_cook(holder) then return holder, 0 end
         local base = nil
         pcall(function() base = holder.Parent end)
         if not valid(base) then return nil, 0 end
@@ -156,8 +168,14 @@ return function(ctx)
                 if made ~= nil then
                     instances._slots[index] = made
                     instances._names[index] = full_name(made)
-                    trace(string.format("%s: slot %d -> dynamic instance of %s with %d texture(s)", prefix, index,
-                        tostring(short_name(full_name(holder) or "?")), applied))
+                    if made == holder then
+                        -- release-level line: a working picture alone cannot tell this from a dynamic instance
+                        trace_problem(string.format("%s: slot %d uses cooked %s, rendered with %s", prefix, index,
+                            tostring(short_name(full_name(holder) or "?")), tostring(short_name(have_name))))
+                    else
+                        trace(string.format("%s: slot %d -> dynamic instance of %s with %d texture(s)", prefix, index,
+                            tostring(short_name(full_name(holder) or "?")), applied))
+                    end
                 else
                     all_built = false
                     if not state.own_failed then
