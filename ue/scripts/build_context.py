@@ -53,6 +53,20 @@ def _as_str_or_none(value):
     return text if text else None
 
 
+def _as_slot_scalars(value):
+    """Slot -> {parameter: number}; slot keys stay strings because the context is JSON."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError("material_scalars must be an object of slot -> {parameter: number}")
+    result = {}
+    for slot, params in value.items():
+        if not isinstance(params, dict):
+            raise ValueError("material_scalars[%s] must be an object" % slot)
+        result[str(int(slot))] = {str(name): float(number) for name, number in params.items()}
+    return result
+
+
 def normalize_context(raw, default_ref_root):
     """Normalize a raw dict (from JSON or env) into a typed build context."""
     ref_root = _as_str_or_none(raw.get("ref_root")) or default_ref_root
@@ -65,6 +79,7 @@ def normalize_context(raw, default_ref_root):
         "keep_default_outfit": _as_bool(raw.get("keep_default_outfit")),
         "material_layout": _as_str_or_none(raw.get("material_layout")),
         "own_material_slots": _as_int_list(raw.get("own_material_slots")),
+        "material_scalars": _as_slot_scalars(raw.get("material_scalars")),
         "arm_variants": _as_bool(raw.get("arm_variants")),
         "physics_config": _as_str_or_none(raw.get("physics_config")),
         "game_reference_capture": _as_str_or_none(raw.get("game_reference_capture")),

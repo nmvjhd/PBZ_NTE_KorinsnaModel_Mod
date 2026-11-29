@@ -111,6 +111,25 @@ return function(ctx)
         return instance, applied
     end
 
+    -- Something else (the game's damage, wetness or dissolve code) put another material on a slot of ours.
+    -- For a slot bound at cook time that is worth one release-level line per material name.
+    local function note_replaced(prefix, index, have_name, ok, cooked)
+        local line = string.format("%s: slot %d was %s -> own instance restored (%s)", prefix, index,
+            tostring(short_name(have_name)), ok and "ok" or "FAILED")
+        state.replaced_seen = state.replaced_seen or {}
+        local seen = index .. "|" .. tostring(have_name):gsub("_%d+$", "")
+        if cooked and not state.replaced_seen[seen] then
+            state.replaced_seen[seen] = true
+            trace_problem(line)
+        else
+            trace(line)
+        end
+    end
+
+    local function is_cooked(name)
+        return name ~= nil and name:find(OWN_HOLDER_MARK, 1, true) ~= nil
+    end
+
     function materials.apply_own(component, label)
         local key = full_name(component)
         if key == nil then return end
@@ -130,8 +149,7 @@ return function(ctx)
                     local want_name = instances._names[index]
                     if want_name ~= have_name then
                         local ok = pcall(function() component:SetMaterial(index, instance) end)
-                        trace(string.format("%s: slot %d was %s -> own instance restored (%s)", prefix, index,
-                            tostring(short_name(have_name)), ok and "ok" or "FAILED"))
+                        note_replaced(prefix, index, have_name, ok, is_cooked(want_name))
                     end
                 else
                     all_alive = false
@@ -160,8 +178,7 @@ return function(ctx)
                 instances._names[index] = want_name
                 if want_name ~= have_name then
                     local ok = pcall(function() component:SetMaterial(index, instance) end)
-                    trace(string.format("%s: slot %d was %s -> own instance restored (%s)", prefix, index,
-                        tostring(short_name(have_name)), ok and "ok" or "FAILED"))
+                    note_replaced(prefix, index, have_name, ok, is_cooked(want_name))
                 end
             else
                 local made, applied = build_own_instance(component, index, holder)

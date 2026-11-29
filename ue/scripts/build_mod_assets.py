@@ -443,7 +443,20 @@ for slot_index, mi_path in enumerate(SLOTS):
                 child, param, textures[key],
                 unreal.MaterialParameterAssociation.LAYER_PARAMETER if layers
                 else unreal.MaterialParameterAssociation.GLOBAL_PARAMETER)
+        # "material_scalars" in build.json: the values the run-time dynamic instance sets on an unbound slot,
+        # written under both associations the same way (a name the shader does not use is ignored)
+        scalars = CTX["material_scalars"].get(str(slot_index), {})
+        if scalars and not layers:
+            raise SystemExit("own slot %d: material_scalars need a slot bound at cook time (layout \"layers\")" % slot_index)
+        for name, number in scalars.items():
+            for association in (unreal.MaterialParameterAssociation.LAYER_PARAMETER,
+                                unreal.MaterialParameterAssociation.GLOBAL_PARAMETER):
+                MEL.set_material_instance_scalar_parameter_value(child, name, number, association)
         MEL.update_material_instance(child)
+        kept = {str(v.get_editor_property("parameter_info").get_editor_property("name"))
+                for v in child.get_editor_property("scalar_parameter_values")}
+        if set(scalars) - kept:
+            raise SystemExit("own slot %d: scalars were not stored: %s" % (slot_index, sorted(set(scalars) - kept)))
         stored = {str(v.get_editor_property("parameter_info").get_editor_property("name")):
                   v.get_editor_property("parameter_value") for v in child.get_editor_property("texture_parameter_values")}
         for param, key in param_pairs:
