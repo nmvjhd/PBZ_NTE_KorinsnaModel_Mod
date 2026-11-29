@@ -209,7 +209,6 @@ return function(ctx)
                     trace("copy: made " .. tostring(short_name(key)) .. " evaluate the retarget")
                 end
                 materials.apply_own(obj, "copy own material")
-                materials.guard(obj, "copy material")
             elseif state.copy_index then
                 state.copy_index[carriers[index]] = nil
             end

@@ -166,10 +166,6 @@ local DEFAULTS = {
     -- diagnostic: one-shot dump of the material instances / textures this build ships (filtered), plus
     -- each slot's parent material chain. Needed because the editor only holds placeholders.
     report_material_catalog = false,
-    -- Slots the game overwrites at runtime, mapped to the instance they must have. The hero's damage
-    -- system replaces the head part's first slot with Hun_Status/MI_ZeroHun_Head_Injured*, and our
-    -- mesh is that part, so the dress slot has to be put back (it otherwise renders as pale skin).
-    material_guard = {},
     -- diagnostic only: logs how each weapon is attached (parent + socket) at two moments
     report_weapon_attachment = false,
     -- diagnostic only: measures the gap between the hero's hands and ours, and prints each weapon's
@@ -2005,12 +2001,8 @@ local function setup()
     -- back to the reference pose. Only re-clear when the pose is demonstrably stuck (see watch_pose).
     watch_pose(target)
 
-    -- Every scan: the game re-applies its damage/status material on the part we ship, which silently
-    -- replaced the dress material (see guard_materials).
-    if valid(target) then
-        materials.apply_own(target)
-        materials.guard(target)
-    end
+    -- Every scan: the game may put its damage/status material on the part we ship.
+    if valid(target) then materials.apply_own(target) end
 
     -- Re-applied every scan: the mask/visibility flags are also touched by the game's own wardrobe
     -- system, and a re-enabled shadow on the retargeted mesh is what shows up as flickering black
@@ -2395,7 +2387,7 @@ local function release_outfit(reason)
 
     state.hidden_before = nil
     state.back_sockets = nil
-    state.own_instances = nil
+    state.own_slots = nil
     reset_actor_state(reason)
 end
 

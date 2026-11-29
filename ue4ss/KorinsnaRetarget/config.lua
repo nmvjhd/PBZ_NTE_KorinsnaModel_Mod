@@ -118,12 +118,6 @@ return {
         report_ground_every = 0,
         -- diagnostic: log which material instance each slot renders with, once per hero
         report_materials = false,
-        -- the game's damage system replaces the *head part's* first material slot
-        -- (Hun_Status/MI_ZeroHun_Head_Injured*); our mesh ships as that head part, so the dress slot
-        -- must be put back or the dress renders with a pale skin shader
-        material_guard = {
-            [0] = "/Game/PBZContent/Characters/Hero/Hun_New_V2b/Material/MI_ZeroHun_Cloth_04_b.MI_ZeroHun_Cloth_04_b",
-        },
         report_weapon_attachment = false,
         -- diagnostic run: measure the hand gap and each weapon's attach chain
         report_weapon_geometry = false,

@@ -20,8 +20,6 @@ _ENV_MAP = (
     ("carrier_path", "PBZ_CARRIER_PATH"),
     ("keep_default_outfit", "PBZ_KEEP_DEFAULT_OUTFIT"),
     ("material_layout", "PBZ_MATERIAL_LAYOUT"),
-    ("own_material_slots", "PBZ_OWN_MATERIAL_SLOTS"),
-    ("arm_variants", "PBZ_ARM_VARIANTS"),
     ("physics_config", "PBZ_PHYSICS_CONFIG"),
     ("game_reference_capture", "PBZ_GAME_REFERENCE_CAPTURE"),
     ("blank_head_path", "PBZ_BLANK_HEAD_PATH"),
@@ -36,14 +34,6 @@ def _as_bool(value):
     if value is None:
         return False
     return str(value).strip().lower() not in ("", "0", "false", "no", "off")
-
-
-def _as_int_list(value):
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple, set)):
-        return sorted({int(v) for v in value})
-    return sorted({int(v) for v in str(value).replace(" ", "").split(",") if v})
 
 
 def _as_str_or_none(value):
@@ -78,9 +68,7 @@ def normalize_context(raw, default_ref_root):
         "carrier_path": carrier_path,
         "keep_default_outfit": _as_bool(raw.get("keep_default_outfit")),
         "material_layout": _as_str_or_none(raw.get("material_layout")),
-        "own_material_slots": _as_int_list(raw.get("own_material_slots")),
         "material_scalars": _as_slot_scalars(raw.get("material_scalars")),
-        "arm_variants": _as_bool(raw.get("arm_variants")),
         "physics_config": _as_str_or_none(raw.get("physics_config")),
         "game_reference_capture": _as_str_or_none(raw.get("game_reference_capture")),
         "blank_head_path": _as_str_or_none(raw.get("blank_head_path")),
