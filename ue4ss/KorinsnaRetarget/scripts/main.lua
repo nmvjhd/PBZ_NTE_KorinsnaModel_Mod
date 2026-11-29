@@ -69,8 +69,6 @@ local DEFAULTS = {
     -- never derive a weapon anchor from a pose whose hands are more than this far apart: that is a
     -- reference pose, not a real one, and anchoring from it bakes a wrong offset into the weapon
     anchor_max_gap_cm = 100.0,
-    -- diagnostic: log each weapon's full attach chain whenever it changes (draw / sheathe / swap)
-    report_weapon_chain = false,
     -- The hero's own waist knife and its scabbard: carried onto Korinsna's pelvis (so they stop
     -- riding Hun's sockets) and pushed out along the back of the dress by this many cm so they sit on
     -- the outside of the skirt instead of through it. Empty list disables the feature.
@@ -144,45 +142,16 @@ local DEFAULTS = {
     discover_audit_scans = 60,
     -- diagnostic: print the watchdog counters every 5 scans
     report_pose_window = false,
-    -- diagnostic: dump the KawaiiPhysics anim nodes the engine built for our graph, once per body.
-    -- The game ships its own KawaiiPhysics runtime (a different fork of the plug-in than the version
-    -- the nodes were authored with), and a property that build does not know is silently dropped when
-    -- the blueprint loads - the node then simulates nothing at all. This prints the field names the
-    -- loaded node really has, which is the only way to tell a working node from an empty one.
-    report_physics_nodes = false,
-    -- diagnostic: pressing `physics_probe_key` records the Kawaii bone list every frame for ~5 s and
-    -- then logs the biggest frame-to-frame jumps, split into "the pose jumped" vs "only the simulated
-    -- bone jumped". Dev only - it costs one property read per frame while recording.
-    report_physics_frames = false,
-    physics_probe_key = "F10",
-    -- diagnostic: live physics presets, pressed in game (F6 = rigid, F7 = the baked values). Lets one
-    -- session bisect whether a symptom comes from the physics at all, without a cook per try.
-    live_physics_keys = false,
     -- diagnostic: log pelvis/foot heights of the game's body and ours, to see how a sit/lie pose ends
     -- up floating (see report_ground)
     report_ground_every = 0,
-    -- diagnostic: log which material instance each slot renders with, once per hero
-    report_materials = false,
-    -- diagnostic: one-shot dump of the material instances / textures this build ships (filtered), plus
-    -- each slot's parent material chain. Needed because the editor only holds placeholders.
-    report_material_catalog = false,
-    -- diagnostic only: logs how each weapon is attached (parent + socket) at two moments
-    report_weapon_attachment = false,
-    -- diagnostic only: measures the gap between the hero's hands and ours, and prints each weapon's
-    -- full attach chain + owner, to decide how the weapons can be made to follow Korinsna's hands
-    report_weapon_geometry = false,
     -- push a white map into the host materials' OpacityMask parameter: the placeholder mask makes the
     -- mesh look speckled and semi-transparent
     -- off: CreateDynamicMaterialInstance is not callable from Lua in this build, so the cutout fix is
     -- done at asset level instead (ue/scripts/build_mod_assets.py authors a per-slot instance)
     force_opaque = false,
 
-    -- one-shot census of every skeletal mesh component in the level (mesh name, visibility, owner,
-    -- position). This is how a component that still draws part of the original outfit is identified.
-    dump_census = false,
-
     toggle_key = "F9",
-    diagnostics_key = "F12",  -- Steam's screenshot key: one press gives a screenshot and the log lines of the same second (not F11: the game toggles fullscreen on it)
     rescan_interval = 0.5,
 
     -- Dev only: measure how long a scan takes, and report a stall (the game thread was busy before the
@@ -195,16 +164,6 @@ local DEFAULTS = {
     -- Scans between two rebuilds of the hero's part list (the one used to silence their shadow pass).
     -- The list only changes with the outfit, so this is a slow audit.
     quiet_parts_refresh = 120,
-
-    -- Dev only: step the eye slot through every matching hero material instance the running game has,
-    -- so the instance that shows the intended image can be found without a cook per guess.
-    -- F12 = next candidate, wrapping through the shipped assignment (index 0).
-    material_probe = false,
-    material_probe_key = "END",   -- F12 is the diagnostics key
-    material_probe_slots = { 6 },
-    -- the hero's head slot is normally a plain `MI_ZeroHun_Head_*`; the damage-status variants used by
-    -- the build (`Head_health`, `Head_Injured30`) paint the eye card dark
-    material_probe_filter = "Head",
 
     -- Garment notifications are queued (see `adopt_garment`): how many of them one scan may read, and the
     -- queue cap. Both are small because these are rare classes; the cap only guards against a pathological
@@ -357,7 +316,7 @@ local function apply_config_file(mod_root)
         end
     end
 
-    -- A dev install drops `config.dev.lua` next to config.lua; it turns the log and the diagnostics on
+    -- A dev install drops `config.dev.lua` next to config.lua; it turns the log on
     -- (and nothing else), so the gameplay values stay identical between the two profiles. Release
     -- packages do not contain the file and therefore never load it.
     local overlay = load_table(mod_root .. "/config.dev.lua")
@@ -517,7 +476,7 @@ local belongs_to_actor = ue.belongs_to_actor
 local set_property = ue.set_property
 
 -- Shared dependency context passed to sub-modules (`pose_watchdog`, `materials`, `garment_hider`,
--- `diagnostics`, `wardrobe`) so common helpers and state are wired in one place.
+-- `wardrobe`, `outfit_menu`) so common helpers and state are wired in one place.
 local function build_ctx(extra)
     local ctx = {
         state = state,
@@ -1234,7 +1193,6 @@ local function is_weapon_actor(owner_name)
     return lowered:find("weapon", 1, true) ~= nil
 end
 
-
 -- ---------------------------------------------------------------- what the per-scan work acts on
 --
 -- Three jobs run on every scan - anchor the held weapons, hide the scabbards, carry Hun's waist knife
@@ -1346,7 +1304,6 @@ refresh_targets = function()
             #targets.weapons, #targets.scabbards, #targets.back))
     end
 end
-
 
 local function unit(v)
     if not v then return nil end
@@ -1885,10 +1842,6 @@ local add_copy_entry = garment_hider.add_copy_entry
 local sweep_other_heroes = garment_hider.sweep_other_heroes
 local quiet_blank_parts = garment_hider.quiet_blank_parts
 
-local diagnostics = assert(loadfile(mod_dir .. "/Scripts/diagnostics.lua"))()(build_ctx({
-    materials = materials,
-}))
-
 local function setup()
     if state.actor_name == nil then return end
     -- Stale-state gate: after a map change the hero actor is destroyed before the new one is built, so
@@ -2157,7 +2110,6 @@ local function setup()
     end
 end
 
-
 local function consider(obj)
     if obj == nil or not valid(obj) or is_cdo(obj) or is_our_body(obj) then return end
     local name = mesh_name(obj)
@@ -2278,12 +2230,6 @@ local function hide_shared_parts()
         end
     end
 end
-
--- Read-only diagnostic: the render flags of every skeletal part on the player pawn, which pose it follows
--- and what each slot renders with. A part that is visible but out of the main pass renders as a solid
--- black silhouette (the black face after leaving our outfit, fixed in release_outfit). The diagnostics key
--- logs every part; `problems_only` logs just such parts. Problem lines, so they show at every log level.
-local render_check_tick = nil
 
 local function release_outfit(reason)
     local actor_name, source, carrier = state.actor_name, state.source, state.carrier
@@ -2575,7 +2521,6 @@ local function drain_garments(limit)
     return handled
 end
 
-
 -- The wardrobe (W_Appearance_V2) shows an outfit on a preview actor (BP_PreviewAppearance_Hun), which is a
 -- hero copy, and writes the outfit's title and description itself - but only for the game's own outfits:
 -- for a row the mod added the panel stays empty. A hook on the native appearance component's EquipOutfit /
@@ -2588,6 +2533,14 @@ local wardrobe = assert(loadfile(mod_dir .. "/Scripts/wardrobe.lua"))()(build_ct
     resolve_player_pawn = resolve_player_pawn,
     materials = materials,
     keep_ticking = keep_ticking,
+}))
+
+-- The options under the outfit's description on the appearance page (part visibility, physics).
+local outfit_menu = assert(loadfile(mod_dir .. "/Scripts/outfit_menu.lua"))()(build_ctx({
+    mod_dir = mod_dir,
+    wardrobe = wardrobe,
+    resolve_player_pawn = resolve_player_pawn,
+    is_carrier_mesh = is_carrier_mesh,
 }))
 
 local function scan()
@@ -2625,6 +2578,7 @@ local function scan()
     discover_hero()
     setup()
     hide_shared_parts()
+    outfit_menu.scan()
     phase_setup = now_ms() - phase_start
 
     if not state.arm_capture_done and valid(state.source) and valid(state.carrier) then
@@ -2683,16 +2637,6 @@ local function boot()
         if Key[config.toggle_key] then
             pcall(RegisterKeyBind, Key[config.toggle_key], toggle_ours)
         end
-        local reload_key = Key[config.live_physics_reload_key or "F8"]
-        if reload_key then
-            pcall(RegisterKeyBind, reload_key, function()
-                if type(ExecuteInGameThread) == "function" then
-                    ExecuteInGameThread(function() diagnostics.open_physics_panel(mod_dir) end)
-                else
-                    diagnostics.open_physics_panel(mod_dir)
-                end
-            end)
-        end
     end
 
     if type(LoopInGameThreadWithDelay) == "function" then
@@ -2710,7 +2654,6 @@ local function boot()
                 end
             end
             local ok, err = pcall(scan)
-            pcall(diagnostics.poll_physics_panel, mod_dir)
             scan_last_cost = now_ms() - started
             scan_last_end = now_ms()
             if config.profile_scans and scan_last_cost >= (config.profile_slow_ms or 15) then
@@ -2721,6 +2664,9 @@ local function boot()
             end
             if not ok then trace_problem("scan error: " .. tostring(err)) end
         end)
+        -- faster than the scan so that a dragged slider is followed; returns at once unless the appearance
+        -- page has shown a preview
+        pcall(LoopInGameThreadWithDelay, 100, function() outfit_menu.poll() end)
         trace("periodic loop registered")
     end
 

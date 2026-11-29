@@ -52,9 +52,6 @@ return {
         -- a weapon anchor is derived from the hand bone, so it is skipped while the pose is obviously
         -- broken (hands more than a metre apart = reference pose)
         anchor_max_gap_cm = 100.0,
-        -- diagnostic: log each weapon's full attach chain whenever it changes. Expensive (walks every
-        -- skeletal component and builds strings), so it is off unless a weapon bug is being chased.
-        report_weapon_chain = false,
         -- Hun's own waist knife + scabbard: anchored to Korinsna's pelvis and pushed out along the
         -- back of the skirt by `back_item_push_cm` so they no longer clip through it
         back_items = { "Hun_Knife", "Hun_Knife_Scabbard" },
@@ -107,22 +104,10 @@ return {
         pose_weapon_wait = 2,
         -- diagnostic: print the watchdog counters every 5 scans
         report_pose_window = false,
-        -- diagnostic: dump the KawaiiPhysics anim nodes the engine built for our graph, once per body
-        -- (field names only; the game ships its own KawaiiPhysics fork, so this proves what survived
-        -- the load). See docs/TECHNICAL-GUIDE.md 搂9.
-        report_physics_nodes = false,
-        report_physics_frames = false,
-        live_physics_keys = false,
         -- diagnostic: pelvis/foot heights of the game's body vs ours (used to find the floating
         -- sit/lie bug, see §8.9). Turn on to measure, keep off: it logs a line per second.
         report_ground_every = 0,
-        -- diagnostic: log which material instance each slot renders with, once per hero
-        report_materials = false,
-        report_weapon_attachment = false,
-        -- diagnostic run: measure the hand gap and each weapon's attach chain
-        report_weapon_geometry = false,
         force_opaque = false,
-        dump_census = false,
 
     -- extra yaw applied on top of the measured alignment, for fine tuning without a rebuild
     rotation_offset_yaw = 0.0,
@@ -152,7 +137,6 @@ return {
     report_motion_every = 0,
 
     toggle_key = "F9",
-    diagnostics_key = "F12",  -- Steam's screenshot key: one press gives a screenshot and the log lines of the same second (not F11: the game toggles fullscreen on it)
     rescan_interval = 0.5,
 
     -- diagnostic switch: only report what is loaded, never change anything
