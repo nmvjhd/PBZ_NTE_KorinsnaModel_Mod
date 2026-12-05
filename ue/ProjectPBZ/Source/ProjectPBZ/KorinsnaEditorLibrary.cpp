@@ -9,6 +9,8 @@
 #include "AnimGraphNode_Base.h"
 #include "AnimGraphNode_Root.h"
 #include "AnimGraphNode_RetargetPoseFromMesh.h"
+#include "AnimGraphNode_LookAt.h"
+#include "BoneControllers/AnimNode_LookAt.h"
 #include "AnimationGraph.h"
 #include "AnimNodes/AnimNode_RetargetPoseFromMesh.h"
 #include "AssetToolsModule.h"
@@ -102,6 +104,17 @@ namespace
 		return NodeProperty->ContainerPtrToValuePtr<FAnimNode_KawaiiPhysics>(GraphNode);
 	}
 
+	FAnimNode_LookAt* GetLookAtAnimNode(UAnimGraphNode_LookAt* GraphNode)
+	{
+		FStructProperty* NodeProperty = FindFProperty<FStructProperty>(
+			UAnimGraphNode_LookAt::StaticClass(), TEXT("Node"));
+		if (NodeProperty == nullptr || NodeProperty->Struct != FAnimNode_LookAt::StaticStruct())
+		{
+			return nullptr;
+		}
+		return NodeProperty->ContainerPtrToValuePtr<FAnimNode_LookAt>(GraphNode);
+	}
+
 	// ---------------------------------------------------------------- Kawaii physics authoring
 	//
 	// ue/kawaii_config.json is the single source of truth (see its `_readme`): which bone chains get
@@ -156,6 +169,17 @@ namespace
 		 * root bone itself stays kinematic, which is why the anchor has to be the shared parent (the
 		 * first skirt bone then becomes a simulated child instead of a frozen root). */
 		TArray<FString> ExcludeBones;
+		/** A bone of this chain whose animated pose is turned to point straight down (component -Z) by a
+		 * LookAt node before the physics runs. A chain hanging from an arm keeps its bind angle to that arm
+		 * (MMD models leave sleeves at whatever angle their own rigid bodies drop them from), so once the
+		 * A-pose arm is lowered the stiffness target points sideways and the sleeves cross. Filled
+		 * automatically for every arm-attached chain (its root bone); "aim_down": "<bone>"
+		 * overrides the bone, "aim_down": false opts the chain out. */
+		FString AimDownBone;
+		bool bAimDownExplicit = false;
+		bool bAimDownDisabled = false;
+		/** Outward tilt of the aim for arm chains, from the config's top-level "aim_outward_deg". */
+		float AimOutwardDegrees = 6.0f;
 	};
 
 	FString JsonString(const TSharedPtr<FJsonObject>& Object, const TCHAR* Field, const FString& Fallback)
@@ -621,6 +645,8 @@ namespace
 			OutError = TEXT("no chains array");
 			return false;
 		}
+		double AimOutwardDegrees = 6.0;
+		RootObject->TryGetNumberField(TEXT("aim_outward_deg"), AimOutwardDegrees);
 		for (const TSharedPtr<FJsonValue>& ChainValue : *ChainArray)
 		{
 			const TSharedPtr<FJsonObject>* ChainObject = nullptr;
@@ -633,6 +659,25 @@ namespace
 			Chain.ProfileName = JsonString(*ChainObject, TEXT("profile"), FString());
 			Chain.Note = JsonString(*ChainObject, TEXT("note"), FString());
 			Chain.BaseBone = JsonString(*ChainObject, TEXT("base_bone"), FString());
+			Chain.AimOutwardDegrees = static_cast<float>(AimOutwardDegrees);
+			if (const TSharedPtr<FJsonValue> AimValue = (*ChainObject)->TryGetField(TEXT("aim_down")))
+			{
+				bool bAimFlag = true;
+				if (AimValue->TryGetBool(bAimFlag))
+				{
+					Chain.bAimDownDisabled = !bAimFlag;
+				}
+				else if (AimValue->TryGetString(Chain.AimDownBone) && !Chain.AimDownBone.IsEmpty())
+				{
+					Chain.bAimDownExplicit = true;
+				}
+				else
+				{
+					OutError = FString::Printf(TEXT("chain %s: aim_down must be a bone name or false"),
+						*Chain.RootBone);
+					return false;
+				}
+			}
 			const TArray<TSharedPtr<FJsonValue>>* ExcludeArray = nullptr;
 			if ((*ChainObject)->TryGetArrayField(TEXT("exclude"), ExcludeArray) && ExcludeArray != nullptr)
 			{
@@ -1241,6 +1286,152 @@ bool UKorinsnaEditorLibrary::CreateRetargetAnimBlueprint(const FString& AssetPat
 	}
 	else
 	{
+		// Pose aim: turn the named chain bones straight down before any physics node reads the pose, so the
+		// KawaiiPhysics stiffness pulls the chain toward hanging instead of toward its bind angle to the arm.
+		// The target is a point far below the skeleton root, given in the root's local space (computed from
+		// its reference pose), so it follows the character and stays "down" in component space.
+		const FReferenceSkeleton& RefSkeleton = Skeleton->GetReferenceSkeleton();
+		// Every target skeleton carries the Bip001 arm bones (ue/retarget_config.json maps them); a chain
+		// whose root hangs anywhere below one of them turns with the arm.
+		static const TCHAR* ArmBones[] = {
+			TEXT("Bip001-L-Clavicle"), TEXT("Bip001-L-UpperArm"), TEXT("Bip001-L-Forearm"), TEXT("Bip001-L-Hand"),
+			TEXT("Bip001-R-Clavicle"), TEXT("Bip001-R-UpperArm"), TEXT("Bip001-R-Forearm"), TEXT("Bip001-R-Hand"),
+		};
+		// The arm bone a bone hangs from, or INDEX_NONE.
+		auto ArmAncestor = [&RefSkeleton](int32 BoneIndex) -> int32
+		{
+			for (int32 Parent = RefSkeleton.GetParentIndex(BoneIndex); Parent != INDEX_NONE;
+				Parent = RefSkeleton.GetParentIndex(Parent))
+			{
+				const FName ParentName = RefSkeleton.GetBoneName(Parent);
+				for (const TCHAR* Arm : ArmBones)
+				{
+					if (ParentName == FName(Arm))
+					{
+						return Parent;
+					}
+				}
+			}
+			return INDEX_NONE;
+		};
+		auto RefComponentLocation = [&RefSkeleton](int32 BoneIndex) -> FVector
+		{
+			FTransform Accumulated = FTransform::Identity;
+			for (int32 Bone = BoneIndex; Bone != INDEX_NONE; Bone = RefSkeleton.GetParentIndex(Bone))
+			{
+				Accumulated = Accumulated * RefSkeleton.GetRefBonePose()[Bone];
+			}
+			return Accumulated.GetLocation();
+		};
+		const int32 LeftThighIndex = RefSkeleton.FindBoneIndex(FName(TEXT("Bip001-L-Thigh")));
+		const int32 RightThighIndex = RefSkeleton.FindBoneIndex(FName(TEXT("Bip001-R-Thigh")));
+
+		int32 AimIndex = 0;
+		for (FPhysicsChainDefinition& Chain : PhysicsChains)
+		{
+			if (Chain.bAimDownDisabled)
+			{
+				UE_LOG(LogKorinsnaAuthoring, Log, TEXT("aim_down: chain %s opted out"), *Chain.RootBone);
+				continue;
+			}
+			if (!Chain.bAimDownExplicit)
+			{
+				const int32 RootIndex = RefSkeleton.FindBoneIndex(FName(*Chain.RootBone));
+				if (RootIndex == INDEX_NONE || ArmAncestor(RootIndex) == INDEX_NONE)
+				{
+					continue;
+				}
+				// Aim the chain root itself. Its first child sits a segment further along the bind angle,
+				// which with the arm lowered is inside the hip/thigh colliders, so a chain hung from there gets
+				// pushed out over the hips and swings back behind the legs below them. The root's own skin
+				// lies below its head (at most ~3 cm above it on priestess and raiden), so turning it about
+				// the head moves the cuff edge by a couple of centimetres at most.
+				Chain.AimDownBone = Chain.RootBone;
+			}
+			const int32 BoneIndex = RefSkeleton.FindBoneIndex(FName(*Chain.AimDownBone));
+			if (BoneIndex == INDEX_NONE)
+			{
+				UE_LOG(LogKorinsnaAuthoring, Error, TEXT("aim_down bone %s (chain %s) is not in the skeleton"),
+					*Chain.AimDownBone, *Chain.RootBone);
+				return false;
+			}
+			// Hang slightly away from the body (wide sleeves flare over the hips instead of being shoved out
+			// by the colliders): tilt "down" toward the arm's side. The side axis is the thigh-to-thigh line
+			// of the ref pose (the arms sit forward or back of the pelvis in an A-pose, which would add a
+			// front/back lean). It is fixed in the Root frame, which only yaws in game.
+			FVector AimDirection(0.0, 0.0, -1.0);
+			const int32 ArmIndex = ArmAncestor(BoneIndex);
+			if (ArmIndex != INDEX_NONE && Chain.AimOutwardDegrees != 0.0f)
+			{
+				if (LeftThighIndex == INDEX_NONE || RightThighIndex == INDEX_NONE)
+				{
+					UE_LOG(LogKorinsnaAuthoring, Error, TEXT("aim_down needs Bip001-L/R-Thigh for the outward tilt"));
+					return false;
+				}
+				FVector Outward = RefComponentLocation(LeftThighIndex) - RefComponentLocation(RightThighIndex);
+				Outward.Z = 0.0;
+				if (!Outward.Normalize())
+				{
+					UE_LOG(LogKorinsnaAuthoring, Error, TEXT("aim_down: the thighs coincide, no side axis"));
+					return false;
+				}
+				if (RefSkeleton.GetBoneName(ArmIndex).ToString().Contains(TEXT("-R-")))
+				{
+					Outward = -Outward;
+				}
+				const double Radians = FMath::DegreesToRadians(static_cast<double>(Chain.AimOutwardDegrees));
+				AimDirection = FVector(0.0, 0.0, -FMath::Cos(Radians)) + Outward * FMath::Sin(Radians);
+			}
+			TArray<int32> Children;
+			RefSkeleton.GetDirectChildBones(BoneIndex, Children);
+			if (Children.Num() != 1)
+			{
+				UE_LOG(LogKorinsnaAuthoring, Error, TEXT("aim_down bone %s needs exactly one child, has %d"),
+					*Chain.AimDownBone, Children.Num());
+				return false;
+			}
+			const FVector LocalAxis = RefSkeleton.GetRefBonePose()[Children[0]].GetTranslation().GetSafeNormal();
+			if (LocalAxis.IsNearlyZero())
+			{
+				UE_LOG(LogKorinsnaAuthoring, Error, TEXT("aim_down bone %s: child sits on the bone, no axis"),
+					*Chain.AimDownBone);
+				return false;
+			}
+			const FTransform& RootRef = RefSkeleton.GetRefBonePose()[0];
+			const FVector TargetOffset = RootRef.InverseTransformVector(AimDirection * 100000.0);
+
+			FGraphNodeCreator<UAnimGraphNode_LookAt> AimCreator(*AnimGraph);
+			UAnimGraphNode_LookAt* AimNode = AimCreator.CreateNode();
+			AimNode->NodePosX = RetargetNode->NodePosX + 160;
+			AimNode->NodePosY = RootNode->NodePosY - 180 * (AimIndex + 1);
+			AimCreator.Finalize();
+
+			FAnimNode_LookAt* AimAnimNode = GetLookAtAnimNode(AimNode);
+			if (AimAnimNode == nullptr)
+			{
+				UE_LOG(LogKorinsnaAuthoring, Error, TEXT("look-at node does not expose FAnimNode_LookAt"));
+				return false;
+			}
+			AimAnimNode->BoneToModify.BoneName = FName(*Chain.AimDownBone);
+			AimAnimNode->BoneToModify.InvalidateCachedBoneIndex();
+			AimAnimNode->LookAtTarget = FBoneSocketTarget(RefSkeleton.GetBoneName(0), false);
+			AimAnimNode->LookAtLocation = TargetOffset;
+			AimAnimNode->LookAt_Axis = FAxis(LocalAxis);
+			AimAnimNode->LookAt_Axis.bInLocalSpace = true;
+			AimAnimNode->bUseLookUpAxis = false;
+			AimAnimNode->LookAtClamp = 0.0f;
+			AimAnimNode->InterpolationTime = 0.0f;
+			AimAnimNode->InterpolationTriggerThreashold = 0.0f;
+			AimNode->NodeComment = FString::Printf(TEXT("aim %s down (chain %s)"), *Chain.AimDownBone, *Chain.RootBone);
+			UE_LOG(LogKorinsnaAuthoring, Log,
+				TEXT("aim_down: chain=%s bone=%s (%s) axis=(%.3f, %.3f, %.3f) target=%s offset=(%.0f, %.0f, %.0f)"),
+				*Chain.RootBone, *Chain.AimDownBone, Chain.bAimDownExplicit ? TEXT("explicit") : TEXT("auto"),
+				LocalAxis.X, LocalAxis.Y, LocalAxis.Z,
+				*RefSkeleton.GetBoneName(0).ToString(), TargetOffset.X, TargetOffset.Y, TargetOffset.Z);
+			PoseChain.Add(AimNode);
+			++AimIndex;
+		}
+
 		for (int32 Index = 0; Index < PhysicsCount; ++Index)
 		{
 			const FPhysicsChainDefinition& Chain = PhysicsChains[Index];
@@ -1315,7 +1506,7 @@ bool UKorinsnaEditorLibrary::CreateRetargetAnimBlueprint(const FString& AssetPat
 			*PoseChain[Index]->GetClass()->GetName(), *SourcePin->PinName.ToString(),
 			*TargetPin->GetOwningNode()->GetClass()->GetName(), *TargetPin->PinName.ToString());
 	}
-	UE_LOG(LogKorinsnaAuthoring, Log, TEXT("graph: retarget + %d physics node(s)"), PhysicsCount);
+	UE_LOG(LogKorinsnaAuthoring, Log, TEXT("graph: retarget + %d node(s) after it"), PoseChain.Num() - 1);
 
 	FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
 	FKismetEditorUtilities::CompileBlueprint(Blueprint);
