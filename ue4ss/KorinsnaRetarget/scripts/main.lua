@@ -66,6 +66,7 @@ local DEFAULTS = {
     sheathed_anchor = "Bip001-Spine",
     sheathed_source_bone = "spine_03",
     sheathed_push_cm = 2.0,
+    back_from_hips = false,
     -- never derive a weapon anchor from a pose whose hands are more than this far apart: that is a
     -- reference pose, not a real one, and anchoring from it bakes a wrong offset into the weapon
     anchor_max_gap_cm = 100.0,
@@ -1316,6 +1317,19 @@ end
 -- offset from the pelvis is a direction the model itself guarantees to point away from the front.
 -- Flattened to the horizontal plane, because a dress flares outwards, not upwards.
 local function back_direction(carrier, pelvis)
+    if config.back_from_hips then
+        -- Both thigh origins are fixed in the pelvis. In the carrier's UE reference
+        -- pose, right-to-left is +X and the back is -Y.
+        local left_name, right_name = "Bip001-L-Thigh", "Bip001-R-Thigh"
+        local available = try("weapon hip bones", function()
+            return carrier:GetBoneIndex(FName(left_name)) >= 0
+                and carrier:GetBoneIndex(FName(right_name)) >= 0
+        end)
+        if not available then return nil end
+        local left, right = bone_world(carrier, left_name), bone_world(carrier, right_name)
+        if not left or not right then return nil end
+        return unit({ X = left.Y - right.Y, Y = right.X - left.X, Z = 0 })
+    end
     for _, name in ipairs({ "b_skirt_1", "b_skirt_2", "b_skirt_3", "b_skirt_4", "b_skirt_5" }) do
         local skirt = bone_world(carrier, name)
         if skirt then
