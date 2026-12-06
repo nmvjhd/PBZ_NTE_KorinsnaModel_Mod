@@ -147,8 +147,6 @@ return function(ctx)
     end
 
     local function root_of(node)
-        local base = name_text(soft(function() return node.SimulationBaseBone.BoneName end))
-        if base ~= "" then return base end
         return name_text(soft(function() return node.RootBone.BoneName end))
     end
 
