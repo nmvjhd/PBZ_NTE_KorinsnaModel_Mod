@@ -48,6 +48,8 @@ return function(ctx)
         { key = "world_damping_rotation", label = "转动阻尼", min = 0.0, max = 1.0, step = 0.01, physics = "WorldDampingRotation" },
         { key = "limit_angle", label = "摆角上限（0 不限）", min = 0.0, max = 90.0, step = 0.5, physics = "LimitAngle" },
         { key = "gravity", label = "下垂重力", min = 0.0, max = 3000.0, step = 10.0 },
+        { key = "gravity_x", label = "重力 X", min = -3000.0, max = 3000.0, step = 10.0 },
+        { key = "gravity_y", label = "重力 Y", min = -3000.0, max = 3000.0, step = 10.0 },
         { key = "radius", label = "碰撞半径", min = 0.0, max = 10.0, step = 0.1, physics = "Radius" },
         { key = "dummy_bone_length", label = "末端长度", min = 0.0, max = 20.0, step = 0.1 },
         { key = "planar_constraint", label = "平面约束", values = { "None", "X", "Y", "Z" } },
@@ -157,6 +159,7 @@ return function(ctx)
                 values[param.key] = tonumber(node.PhysicsSettings[param.physics])
             end
         end
+        values.gravity_x, values.gravity_y = tonumber(node.Gravity.X), tonumber(node.Gravity.Y)
         values.gravity = -tonumber(node.Gravity.Z)
         values.dummy_bone_length = tonumber(node.DummyBoneLength)
         local planar, axis = tonumber(node.PlanarConstraint), tonumber(node.BoneForwardAxis)
@@ -194,7 +197,7 @@ return function(ctx)
         return found
     end
 
-    local function import_text(values)
+    local function import_text(values, defaults)
         local physics, parts = {}, {}
         for _, param in ipairs(PARAMS) do
             if param.physics and values[param.key] ~= nil then
@@ -202,8 +205,10 @@ return function(ctx)
             end
         end
         if #physics > 0 then parts[#parts + 1] = "PhysicsSettings=(" .. table.concat(physics, ",") .. ")" end
-        if values.gravity ~= nil then
-            parts[#parts + 1] = string.format("Gravity=(X=0.0,Y=0.0,Z=%.4f)", -values.gravity)
+        if values.gravity or values.gravity_x or values.gravity_y then
+            parts[#parts + 1] = string.format("Gravity=(X=%.4f,Y=%.4f,Z=%.4f)",
+                values.gravity_x or defaults.gravity_x, values.gravity_y or defaults.gravity_y,
+                -(values.gravity or defaults.gravity))
         end
         if values.dummy_bone_length ~= nil then
             parts[#parts + 1] = string.format("DummyBoneLength=%.4f", values.dummy_bone_length)
@@ -215,7 +220,7 @@ return function(ctx)
     end
 
     local function write_node(instance, node, values)
-        local text = import_text(values)
+        local text = import_text(values, node.values)
         if text ~= nil and not set_property(instance, node.name, text) then
             note("could not write " .. node.name)
         end
@@ -342,7 +347,7 @@ return function(ctx)
         changed()
         each_component(carrier, function(_, instance)
             for _, node in ipairs(group_nodes(nodes_of[carrier], group)) do
-                write_node(instance, node, { [key] = value })
+                write_node(instance, node, entry.params[group.name])
             end
         end)
     end

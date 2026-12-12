@@ -64,6 +64,9 @@ def normalize_context(raw, default_ref_root):
     carrier_path = _as_str_or_none(raw.get("carrier_path")) or DEFAULT_CARRIER_PATH
     return {
         "ref_root": ref_root,
+        "reuse_retargeter": _as_bool(raw.get("reuse_retargeter", False)),
+        "morphs": raw.get("morphs", []),
+        "changed_textures": raw.get("changed_textures"),
         "asset_root": asset_root,
         "carrier_path": carrier_path,
         "keep_default_outfit": _as_bool(raw.get("keep_default_outfit")),

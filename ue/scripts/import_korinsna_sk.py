@@ -54,7 +54,7 @@ def main():
     options.set_editor_property("mesh_type_to_import", unreal.FBXImportType.FBXIT_SKELETAL_MESH)
     options.set_editor_property("create_physics_asset", False)
     smid = unreal.FbxSkeletalMeshImportData()
-    smid.set_editor_property("import_morph_targets", False)
+    smid.set_editor_property("import_morph_targets", bool(CTX["morphs"]))
     # keep the model's authored (MMD) normals: recomputed ones put hard shading seams on the face
     smid.set_editor_property("normal_import_method", unreal.FBXNormalImportMethod.FBXNIM_IMPORT_NORMALS)
     options.set_editor_property("skeletal_mesh_import_data", smid)

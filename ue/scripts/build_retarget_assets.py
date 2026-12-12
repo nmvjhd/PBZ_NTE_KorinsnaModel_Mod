@@ -410,32 +410,37 @@ def main():
             missing.append(chain["name"])
     log("chains without a source mapping: %s" % (missing or "none"))
 
-    # ---------------------------------------------------------------- anim blueprint
+    build_blueprint(retargeter)
+
+
+def build_blueprint(retargeter):
+    if retargeter is None:
+        raise SystemExit("missing " + RETARGETER)
     skeleton = EAL.load_asset(TARGET_SKEL)
     if skeleton is None:
         raise SystemExit("missing " + TARGET_SKEL)
 
-    # Hair / skirt physics: rigged in ue/rigidbody_config.json (the same data-driven rule as
-    # ue/retarget_config.json). The C++ authoring step generates the physics asset named there and adds a
-    # single RigidBody node after the retarget node.
+    # Physics lives in the AnimBlueprint. The IK assets stay unchanged for physics-only edits.
     ok = unreal.KorinsnaEditorLibrary.create_retarget_anim_blueprint(
         ANIM_BP, skeleton.get_path_name(), retargeter.get_path_name(), PHYSICS_CONFIG.replace("\\", "/"))
     log("anim blueprint created=%s (physics config %s)" % (ok, PHYSICS_CONFIG))
-    if EAL.does_asset_exist(ANIM_BP):
-        abp = EAL.load_asset(ANIM_BP)
-        log("  generated class=%s" % (
-            abp.generated_class().get_path_name() if abp and abp.generated_class() else "None"))
-        # Prove what was authored: the runtime log cannot show a node whose root bone or collider set
-        # did not resolve. Reports "no kawaii nodes" when the rigid-body path is active.
-        for line in str(unreal.KorinsnaEditorLibrary.describe_kawaii_physics(ANIM_BP)).splitlines():
-            log("  " + line)
-
-    with open(RESULT, "w", encoding="utf-8") as fh:
-        fh.write("\n".join(lines))
+    if not ok or not EAL.does_asset_exist(ANIM_BP):
+        raise SystemExit("failed to create " + ANIM_BP)
+    abp = EAL.load_asset(ANIM_BP)
+    log("  generated class=%s" % (
+        abp.generated_class().get_path_name() if abp and abp.generated_class() else "None"))
+    # Prove what was authored: the runtime log cannot show a node whose root bone or collider set
+    # did not resolve. Reports "no kawaii nodes" when the rigid-body path is active.
+    for line in str(unreal.KorinsnaEditorLibrary.describe_kawaii_physics(ANIM_BP)).splitlines():
+        log("  " + line)
 
 
 try:
-    main()
+    if CTX["reuse_retargeter"]:
+        log("Reusing verified IK rigs and retargeter for physics")
+        build_blueprint(EAL.load_asset(RETARGETER))
+    else:
+        main()
 finally:
     with open(RESULT, "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines))

@@ -2681,6 +2681,8 @@ local function boot()
         -- faster than the scan so that a dragged slider is followed; returns at once unless the appearance
         -- page has shown a preview
         pcall(LoopInGameThreadWithDelay, 100, function() outfit_menu.poll() end)
+        local blink = assert(loadfile(mod_dir .. "/Scripts/blink.lua"))()(config.profiles, state, ue, trace_problem)
+        if blink then LoopInGameThreadWithDelay(32, blink) end
         trace("periodic loop registered")
     end
 

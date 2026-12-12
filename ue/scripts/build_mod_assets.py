@@ -94,6 +94,11 @@ def configure(tex, kind):
 def import_texture(name, tga, kind):
     ensure_dir(OWN_DIR)
     dest = "%s/%s" % (OWN_DIR, name)
+    if CTX["changed_textures"] is not None and tga + ".tga" not in CTX["changed_textures"]:
+        tex = EAL.load_asset(dest)
+        if tex is None:
+            raise SystemExit("Missing snapshot texture: " + dest)
+        return tex
     delete_if_exists(dest)
     task = unreal.AssetImportTask()
     task.set_editor_property("filename", "%s/%s.tga" % (TEX_DIR, tga))
@@ -101,7 +106,7 @@ def import_texture(name, tga, kind):
     task.set_editor_property("destination_name", name)
     task.set_editor_property("automated", True)
     task.set_editor_property("replace_existing", True)
-    task.set_editor_property("save", True)
+    task.set_editor_property("save", False)
     AT.import_asset_tasks([task])
     tex = EAL.load_asset(dest)
     if tex is None:
