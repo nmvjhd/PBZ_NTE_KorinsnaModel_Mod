@@ -275,6 +275,29 @@ return function(ctx)
         end
     end
 
+    -- The expression list excludes Blink, which is animated by the game-thread timer.
+    local function expressions(carrier)
+        local profile = config.profiles and config.profiles[carrier]
+        return profile and profile.expressions
+    end
+
+    local function apply_face(component, carrier, record)
+        local options = expressions(carrier)
+        if not options then return end
+        local picked = settings(carrier).expression
+        if record.expression then
+            component:SetMorphTarget(FName(record.expression), 0.0, true)
+            record.expression = nil
+        end
+        for _, option in ipairs(options) do
+            if option.morph == picked then
+                component:SetMorphTarget(FName(option.morph), option.weight, true)
+                record.expression = option.morph
+                break
+            end
+        end
+    end
+
     local function apply_all(component, carrier, instance)
         local entry = settings(carrier)
         local key = full_name(component)
@@ -291,10 +314,12 @@ return function(ctx)
         end
         apply_slots(component, entry)
         apply_bones(component, carrier, entry, record)
+        apply_face(component, carrier, record)
     end
 
     -- The component now holds another mesh; hidden sections are kept per component by the engine.
     local function restore(component, record)
+        if record.expression then component:SetMorphTarget(FName(record.expression), 0.0, true) end
         local lods = tonumber(component:GetNumLODs()) or 1
         for lod = 0, lods - 1 do component:ShowAllMaterialSections(lod) end
         for bone in pairs(record.hidden_bones) do component:UnHideBoneByName(FName(bone)) end
@@ -415,6 +440,23 @@ return function(ctx)
             return expanded[key] == true
         end
 
+        local options = expressions(carrier)
+        if options then
+            local labels, morphs, selected = { "自然" }, {}, "自然"
+            for _, option in ipairs(options) do
+                labels[#labels + 1] = option.label
+                morphs[option.label] = option.morph
+                if entry.expression == option.morph then selected = option.label end
+            end
+            add({ kind = "cycle", label = "面部表情", values = labels, value = selected,
+                  act = function(label)
+                      entry.expression = morphs[label]
+                      changed()
+                      each_component(carrier, function(component, _, record)
+                          apply_face(component, carrier, record)
+                      end)
+                  end })
+        end
         if header(PARTS) then
             for _, slot in ipairs(slots_of(band)) do
                 add({ kind = "toggle", label = SLOT_LABELS[slot.name:match("([^_]+)$")] or ("隐藏 " .. slot.name),
