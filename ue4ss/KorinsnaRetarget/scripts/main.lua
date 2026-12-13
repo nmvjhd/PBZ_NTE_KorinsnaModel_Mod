@@ -133,10 +133,6 @@ local DEFAULTS = {
     -- Scans between two level-wide searches for the components the per-scan work acts on (weapons,
     -- scabbards, the hero's waist knife). ONE search per scan replaces the three that the three jobs
     -- used to run separately; the results are cached as names and the work then runs over those.
-    -- The weapons, scabbards, back items and the hero's part components are no longer discovered by a
-    -- periodic level-wide search either: `refresh_targets` is now a slow fallback (it walks the whole
-    -- UObject array), and everything spawned is classified by `classify_spawn` when it appears.
-    target_rescan_scans = 20,
     -- scans between two attempts to find the hero while he is still unknown, and between two audit
     -- look-ups once he is known (the object listener is the primary path, this is the safety net)
     discover_every = 4,
@@ -146,12 +142,6 @@ local DEFAULTS = {
     -- diagnostic: log pelvis/foot heights of the game's body and ours, to see how a sit/lie pose ends
     -- up floating (see report_ground)
     report_ground_every = 0,
-    -- push a white map into the host materials' OpacityMask parameter: the placeholder mask makes the
-    -- mesh look speckled and semi-transparent
-    -- off: CreateDynamicMaterialInstance is not callable from Lua in this build, so the cutout fix is
-    -- done at asset level instead (ue/scripts/build_mod_assets.py authors a per-slot instance)
-    force_opaque = false,
-
     toggle_key = "F9",
     rescan_interval = 0.5,
 
@@ -1196,19 +1186,7 @@ end
 
 -- ---------------------------------------------------------------- what the per-scan work acts on
 --
--- Three jobs run on every scan - anchor the held weapons, hide the scabbards, carry Hun's waist knife
--- over to Korinsna - and each of them used to run its own `FindAllOf("SkeletalMeshComponent")`. That
--- call walks the whole UObject array (the game holds >150k objects) and builds a Lua wrapper for every
--- match, so three of them per scan was the main source of the periodic hitching.
---
--- Now ONE such search per `target_rescan_scans` scans classifies everything into three lists, and the
--- per-scan work iterates those lists by NAME (re-resolved before use, §6.22).
---
--- A component-tree walk from the hero actor would be cheaper still, and was tried: `AActor:
--- GetRootComponent` cannot be called from Lua in this build ("attempt to call a TrivialObject value"),
--- so the tree came out empty and the weapon / knife / shadow handling silently did nothing. The
--- level-wide search is the version that is known to work - do not replace it with the tree again
--- without checking the log for `FAILED GetRootComponent`.
+-- Track spawned components and refresh nearby targets once per scan.
 
 -- Forget a cached name whose component is gone. Leaving it in the list would cost a lookup per scan
 -- forever; dropping it from `seen` as well lets it be picked up again if it comes back.
